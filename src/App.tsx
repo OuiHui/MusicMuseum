@@ -1357,7 +1357,18 @@ export default function App() {
           <ComposersView
             entries={museumEntries}
             museumKind={activeMuseum.kind}
-            onOpen={(entry) => setSelectedEntryId(entry.id)}
+            spotifyAuth={spotifyAuth}
+            onUpdateSpotifyAuth={setSpotifyAuth}
+            onOpenSpotifyConnect={() => {
+              setImportInitialTab('spotify-api');
+              setImportOpen(true);
+            }}
+            previewingEntryId={previewEntry?.id ?? null}
+            onPreview={handleTogglePreview}
+            onOpen={(entry) => {
+              if (previewEntry?.id === entry.id) setPreviewEntryId(null);
+              setSelectedEntryId(entry.id);
+            }}
             onDelete={handleDeleteEntry}
             onFilterComposer={(composer) => {
               setFilters((prev) => ({ ...prev, composer }));

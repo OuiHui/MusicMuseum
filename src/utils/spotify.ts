@@ -1,6 +1,7 @@
 import type {
   ImportedTrackDraft,
   MuseumKind,
+  SpotifyArtistProfile,
   SpotifyAuthConfig,
   SpotifyPlaylistSummary,
   SpotifyTrackSearchResult,
@@ -361,6 +362,112 @@ export async function getValidSpotifyToken(
   const refreshed = await refreshSpotifyToken(auth);
   onUpdateAuth?.(refreshed);
   return refreshed.accessToken;
+}
+
+export class SpotifyApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'SpotifyApiError';
+    this.status = status;
+  }
+}
+
+export function getPrimaryArtistName(rawName: string): string {
+  const trimmed = rawName.trim();
+  if (!trimmed) return '';
+  // Spotify joins multiple artists with ", ". Split on explicit multi-artist separators
+  // while preserving band names containing "&" or "+" (e.g. "Simon & Garfunkel").
+  const first = trimmed
+    .split(/\s*(?:,|;|\bfeat\.?|\bft\.?|\bfeaturing\b|\s[x×]\s)\s*/i)[0]
+    ?.trim();
+  return first || trimmed;
+}
+
+function normalizeArtistMatch(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+export async function fetchSpotifyArtistProfile(
+  accessToken: string,
+  artistName: string,
+  options?: { signal?: AbortSignal },
+): Promise<SpotifyArtistProfile | null> {
+  const primary = getPrimaryArtistName(artistName);
+  if (!primary || primary.toLowerCase().startsWith('unknown')) return null;
+
+  const params = new URLSearchParams({
+    q: primary,
+    type: 'artist',
+    limit: '5',
+  });
+
+  const res = await fetch(`https://api.spotify.com/v1/search?${params.toString()}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    signal: options?.signal,
+  });
+
+  if (!res.ok) {
+    const errDetail = await readSpotifyErrorMessage(res);
+    if (res.status === 401) {
+      throw new SpotifyApiError('Spotify session expired. Please reconnect your account.', 401);
+    }
+    if (res.status === 429) {
+      throw new SpotifyApiError(
+        `Spotify rate limit reached${errDetail ? `: ${errDetail}` : '. Please wait a moment and try again.'}`,
+        429,
+      );
+    }
+    throw new SpotifyApiError(
+      `Spotify artist search failed (${res.status})${errDetail ? `: ${errDetail}` : ''}.`,
+      res.status,
+    );
+  }
+
+  const data = (await res.json()) as {
+    artists?: {
+      items?: Array<{
+        id?: string;
+        name?: string;
+        genres?: string[];
+        external_urls?: { spotify?: string };
+        images?: Array<{ url: string; width?: number; height?: number }>;
+      } | null>;
+    };
+  };
+
+  const items = (data.artists?.items ?? []).filter(
+    (a): a is NonNullable<typeof a> => Boolean(a && a.id && a.name),
+  );
+  if (items.length === 0) return null;
+
+  const targetNorm = normalizeArtistMatch(primary);
+  const exact = items.find((a) => normalizeArtistMatch(a.name ?? '') === targetNorm);
+  const close = items.find((a) => {
+    const candNorm = normalizeArtistMatch(a.name ?? '');
+    return candNorm.includes(targetNorm) || targetNorm.includes(candNorm);
+  });
+  const picked = exact ?? close ?? items[0];
+
+  const images = picked.images ?? [];
+  // Prefer a medium-high resolution square/portrait image (~300–640px) for crisp avatars
+  const preferredImage =
+    images.find((img) => (img.width ?? 0) >= 250 && (img.width ?? 0) <= 640) ??
+    images[0] ??
+    null;
+
+  return {
+    name: picked.name ?? primary,
+    spotifyId: picked.id!,
+    imageUrl: preferredImage?.url ?? '',
+    spotifyUrl: picked.external_urls?.spotify ?? `https://open.spotify.com/artist/${picked.id}`,
+    genres: Array.isArray(picked.genres) ? picked.genres.slice(0, 4) : [],
+  };
 }
 
 export async function searchSpotifyTracks(

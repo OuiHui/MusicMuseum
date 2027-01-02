@@ -111,6 +111,23 @@ export interface SpotifyTrackSearchResult {
   previewUrl?: string | null;
 }
 
+export interface SpotifyArtistProfile {
+  name: string;
+  spotifyId: string;
+  imageUrl: string;
+  spotifyUrl: string;
+  genres: string[];
+}
+
+export interface ComposerWikiInfo {
+  name: string;
+  title: string;
+  description: string;
+  extract: string;
+  imageUrl: string;
+  wikipediaUrl: string;
+}
+
 export interface ImportedTrackDraft {
   tempId: string;
   title: string;
